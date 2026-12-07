@@ -11,6 +11,7 @@ from typing import Any, Dict
 from unittest import mock
 
 import yaml
+from jinja2.exceptions import SecurityError
 
 from ansible_specdoc.cli import CLI, SpecDocModule
 from ansible_specdoc.objects import SpecDocMeta, SpecField
@@ -24,6 +25,11 @@ TEST_FILES_DIR = os.path.join(
 )
 
 MODULE_1_DIR = os.path.join(TEST_MODULES_DIR, "module_1.py")
+EXAMPLE_TEMPLATE = os.path.join(
+    os.path.dirname(os.path.dirname(os.path.realpath(__file__))),
+    "template",
+    "module.md.j2",
+)
 
 
 class TestDocs(unittest.TestCase):
@@ -248,6 +254,67 @@ class TestDocs(unittest.TestCase):
                     f"an empty {missing} field must be specified$",
                 ):
                     cli._inject_docs(source)
+
+
+class TestTemplateSandbox(unittest.TestCase):
+    """Templates are rendered in Jinja2's sandbox with plain data only"""
+
+    def test_template_cannot_reach_python_internals(self):
+        """A template cannot walk from a global into Python internals"""
+        module = SpecDocModule()
+        module.load_file(MODULE_1_DIR)
+
+        with self.assertRaises(SecurityError):
+            module.generate_jinja2("{{ cycler.__init__.__globals__.os }}")
+
+    @staticmethod
+    def render_with_function_in_spec(template):
+        """Renders a template for a module whose spec holds a function"""
+        module = SpecDocModule()
+        module.load_str(
+            "from ansible_specdoc.objects import FieldType, SpecDocMeta, "
+            "SpecField\n"
+            "def read_env(name):\n"
+            "    import os\n"
+            "    return os.environ[name]\n"
+            "SPECDOC_META = SpecDocMeta(\n"
+            "    description=['d'],\n"
+            "    options={'token': SpecField(\n"
+            "        type=FieldType.string,\n"
+            "        description=['t'],\n"
+            "        additional_fields={'fallback': (read_env, ['SECRET'])},\n"
+            "    )},\n"
+            ")\n",
+            "sandbox_module",
+        )
+        return module.generate_jinja2(template)
+
+    def test_template_cannot_call_module_functions(self):
+        """Functions stored in the spec reach templates as strings"""
+        fallback = "options.token.additional_fields.fallback"
+
+        self.assertEqual(
+            self.render_with_function_in_spec(
+                f"{{{{ {fallback}[0] is string }}}}"
+            ),
+            "True",
+        )
+        with mock.patch.dict(os.environ, {"SECRET": "hunter2"}):
+            with self.assertRaises(TypeError):
+                self.render_with_function_in_spec(
+                    f"{{{{ {fallback}[0]('SECRET') }}}}"
+                )
+
+    def test_example_template_renders(self):
+        """The shipped example template works in the sandbox"""
+        module = SpecDocModule()
+        module.load_file(MODULE_1_DIR)
+
+        with open(EXAMPLE_TEMPLATE, "r") as file:
+            output = module.generate_jinja2(file.read())
+
+        self.assertIn("# module_1", output)
+        self.assertIn("### my-dict", output)
 
 
 class TestCLIPrompt(unittest.TestCase):

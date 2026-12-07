@@ -11,12 +11,37 @@ import sys
 from types import ModuleType
 from typing import Optional, Tuple
 
-import jinja2
 import yaml
+from jinja2.sandbox import SandboxedEnvironment
 
 from ansible_specdoc.objects import SpecDocMeta
 
 SPECDOC_META_VAR = "SPECDOC_META"
+
+
+def _template_data(value):
+    """Returns value as plain data for a template.
+
+    Containers and plain scalars are rebuilt as their base types; anything else
+    (functions, objects) becomes the string a template would print for it, so a
+    template cannot call into the module that was documented.
+    """
+    if isinstance(value, dict):
+        return {
+            _template_data(key): _template_data(item)
+            for key, item in value.items()
+        }
+    if isinstance(value, (list, tuple, set, frozenset)):
+        base = next(
+            t for t in (list, tuple, set, frozenset) if isinstance(value, t)
+        )
+        return base(_template_data(item) for item in value)
+    if value is None:
+        return None
+    for base in (bool, int, float, str):
+        if isinstance(value, base):
+            return base(value)
+    return str(value)
 
 
 class SpecDocModule:
@@ -114,13 +139,17 @@ class SpecDocModule:
         return json.dumps(self.__generate_doc_dict())
 
     def generate_jinja2(self, tmpl_str: str) -> str:
-        """Generates a text output from the given Jinja2 template"""
-        env = jinja2.Environment(trim_blocks=True, lstrip_blocks=True)
+        """Generates a text output from the given Jinja2 template.
+
+        Templates are rendered in Jinja2's sandbox and only receive plain data,
+        so a template cannot run Python code.
+        """
+        env = SandboxedEnvironment(trim_blocks=True, lstrip_blocks=True)
 
         template = env.from_string(tmpl_str)
         env.filters["format_json"] = self.__format_json
 
-        return template.render(self.__generate_doc_dict())
+        return template.render(_template_data(self.__generate_doc_dict()))
 
 
 class CLI:
