@@ -17,7 +17,7 @@ jobs:
       # - PRs labeled 'community-contribution' (external contributors without TPT tickets)
       # - PRs labeled 'ignore-for-release' (release PRs that don't need a ticket prefix)
       - name: Validate PR Title
-        uses: amannn/action-semantic-pull-request@v6
+        uses: amannn/action-semantic-pull-request@66e72920af32222769c386d81f89656ebcb6d6d5 # pin@v6.1.4
         with:
           types: |
             TPT-\d+
